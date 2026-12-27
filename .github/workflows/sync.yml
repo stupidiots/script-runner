@@ -7,12 +7,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Sync AutoDropCgm v1.1.0 to root
+      - name: Sync AutoDropCgm v1.1.0 to root and fix PC link
         run: |
           curl -fL -o AutoDropCgm.apk https://github.com/stupidiots/script-runner/releases/download/v1.1.0/AutoDropCgm.apk
+          sed -i 's/AutoDropCgm-PC.zip/AutoDropCgm.exe/g' index.html
+          grep -o 'desktop-v1.2/[A-Za-z0-9._-]*' index.html || true
           ls -l AutoDropCgm.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add AutoDropCgm.apk
-          git commit -m "Update root AutoDropCgm.apk to v1.1.0" || echo "No changes"
+          git add AutoDropCgm.apk index.html
+          git commit -m "Fix PC download link to AutoDropCgm.exe" || echo "No changes"
           git push
