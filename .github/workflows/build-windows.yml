@@ -1,0 +1,32 @@
+# GitHub Actions workflow — parent/browser: copy to
+# stupidiots/script-runner repo as .github/workflows/build-desktop.yml
+# and put desktop/autodropcgm.py + desktop/requirements.txt in repo.
+# Run manually (workflow_dispatch) -> artifact AutoDropCgm.exe,
+# or attach to release on tag desktop-v*.
+name: Build AutoDropCgm Desktop (Windows)
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: echo PYTHONOPTIMIZE=2 >> $env:GITHUB_ENV
+      - run: pip install pyinstaller cryptography pywebview
+      - run: >
+          pyinstaller --onefile --windowed --strip --collect-all webview --name AutoDropCgm
+          desktop/autodropcgm.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoDropCgm-windows
+          path: dist/AutoDropCgm.exe
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/AutoDropCgm.exe
