@@ -1,0 +1,25 @@
+name: Extract Desktop
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o AutoDropCgm_Desktop_repo.zip -d /tmp/desk
+          find /tmp/desk -type f | sort
+          SRC=$(dirname "$(find /tmp/desk -name autodropcgm.py | head -1)")
+          mkdir -p desktop
+          cp "$SRC/autodropcgm.py" desktop/
+          cp "$SRC/requirements.txt" desktop/
+          cp "$SRC/README.md" desktop/
+          WF=$(find /tmp/desk -name build-desktop.yml | head -1)
+          cp "$WF" build-desktop.yml.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm AutoDropCgm_Desktop_repo.zip
+          git add desktop build-desktop.yml.txt
+          git commit -m "Add AutoDropCgm Desktop source"
+          git push
