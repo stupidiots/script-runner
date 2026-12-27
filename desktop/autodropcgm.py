@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AutoDropCgm Desktop v1.2 — Windows / Linux / VPS (GUI + CLI).
+"""AutoDropCgm Desktop v1.3 — Windows / Linux / VPS (GUI + CLI).
 
 Member gate, encrypted store packages and remote config are the same
 server system as the Android app (scriptstore worker). Desktop counts
@@ -10,7 +10,7 @@ import subprocess, sys, threading, time, urllib.parse, urllib.request
 import uuid, webbrowser, zipfile
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 API = os.environ.get("AUTODROPCGM_API",
                      "https://scriptstore.airdrop-scout.workers.dev")
 BOT = "AirdropScriptPrivate_bot"
@@ -124,7 +124,9 @@ def decrypt_pkg(data, headers):
     iv = base64.b64decode(headers["X-Enc-Iv"])
     return AESGCM(key).decrypt(iv, data, None)
 
-def download(cfg, entry_id):
+def download(cfg, entry_id, free=False):
+    if not free and debugger_present():
+        raise RuntimeError("Debugger တွေ့လို့ private script download ပိတ်ထားပါတယ်")
     q = urllib.parse.urlencode({"username": cfg.get("username",""),
         "deviceId": cfg["deviceId"], "enc": "1"})
     data, headers = api(f"/api/download/{entry_id}?" + q, raw=True)
@@ -313,6 +315,154 @@ def content_from_txt(f, txt, existing=""):
         out_lines.append(line)
     return "\n".join(out_lines) + "\n", None
 
+
+
+# ---------------- protection pack (v1.3) ----------------
+# Like Android's root/debug/emulator gate: debugger/tracer present
+# -> private download/run blocked, free local use unaffected. Real
+# protection is server-side (member verify + encrypted packages);
+# PyInstaller bytecode can be extracted, so this is a deterrent,
+# not DRM. Build uses -OO (docstrings/asserts stripped) + strip.
+def debugger_present():
+    try:
+        if sys.gettrace() is not None: return True
+    except Exception: pass
+    if os.environ.get("PYTHONBREAKPOINT") not in (None, "", "0"):
+        return True
+    try:  # Linux tracer
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("TracerPid:") and int(line.split()[1]) != 0:
+                return True
+    except Exception: pass
+    try:  # Windows debugger
+        import ctypes
+        if ctypes.windll.kernel32.IsDebuggerPresent(): return True
+    except Exception: pass
+    return False
+
+def compare_version(a, b):
+    pa = [int(x) for x in re.findall(r"\d+", str(a))[:3]] or [0]
+    pb = [int(x) for x in re.findall(r"\d+", str(b))[:3]] or [0]
+    pa += [0] * (3 - len(pa)); pb += [0] * (3 - len(pb))
+    return (pa > pb) - (pa < pb)
+
+def daily_ping(cfg):
+    """Anonymous user counter: hashed device id + version only,
+    once per day. No username/IP sent."""
+    import datetime
+    today = datetime.date.today().isoformat()
+    if cfg.get("lastPingDate") == today: return False
+    hid = hashlib.sha256(cfg["deviceId"].encode()).hexdigest()[:32]
+    try:
+        api("/api/ping", "POST", {"id": hid, "version": VERSION,
+                                  "platform": "desktop"})
+        cfg["lastPingDate"] = today; save_cfg(cfg); return True
+    except Exception:
+        return False
+
+# ---------------- ads (v1.3, like Android) ----------------
+# FREE: banners Dashboard+Store(+Log area is on Dashboard tab) +
+# frequency-capped popunder in external browser + free-download
+# two-tap ad gate. MEMBER: Store banner only, no popunder, no
+# dashboard banner, download gate exempt. All placements/caps/units
+# come from server /api/config `ads` (same config as Android);
+# bundled fallback = ads OFF. Popunder URL is never logged/printed.
+# Tkinter has no WebView, so a banner renders in a small separate
+# pywebview window (Edge WebView2 on Windows) spawned as a
+# subprocess of this same exe (--ad-banner <placement>); if
+# pywebview is unavailable the slot simply collapses.
+def ads_cfg(remote):
+    a = (remote or {}).get("ads") or {}
+    return a if isinstance(a, dict) else {}
+
+def placements_for(remote, member):
+    a = ads_cfg(remote)
+    if not a.get("enabled"): return {}
+    key = "memberPlacements" if member else "placements"
+    pl = a.get(key) or ({"dashboard": False, "store": True, "log": False}
+                        if member else
+                        {"dashboard": True, "store": True, "log": True})
+    return {k: bool(pl.get(k)) for k in ("dashboard", "store", "log")}
+
+def banner_unit(remote, placement):
+    a = ads_cfg(remote)
+    u = a.get("banner300") if placement == "store" else a.get("banner320")
+    if not isinstance(u, dict) or not u.get("key") or not u.get("src"):
+        return None
+    return u
+
+def maybe_popunder(cfg, remote, member):
+    """Capped popunder (free; member only if server enables).
+    Returns True when fired. URL never logged."""
+    a = ads_cfg(remote); pop = a.get("popunder") or {}
+    if not a.get("enabled") or not pop.get("enabled") or not pop.get("url"):
+        return False
+    if member and not pop.get("memberEnabled"): return False
+    now = int(time.time())
+    window = max(1, min(1440, int(pop.get("intervalMin") or 5))) * 60
+    cap = max(1, min(10, int(pop.get("maxPerInterval") or 1)))
+    stamps = [t for t in cfg.get("popStamps", []) if now - t < window]
+    if len(stamps) >= cap:
+        cfg["popStamps"] = stamps; save_cfg(cfg); return False
+    try:
+        webbrowser.open(pop["url"])
+    except Exception:
+        return False
+    cfg["popStamps"] = stamps + [now]; save_cfg(cfg)
+    return True
+
+def open_download_ad(remote):
+    a = ads_cfg(remote); pop = a.get("popunder") or {}
+    gate = a.get("freeDownloadGate") or {}
+    if not a.get("enabled") or not pop.get("enabled") or not pop.get("url"):
+        return False
+    if gate.get("enabled") is False: return False
+    try:
+        webbrowser.open(pop["url"]); return True
+    except Exception:
+        return False
+
+def banner_html(u):
+    return ("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+      "<style>html,body{margin:0;padding:0;background:#12101d;}"
+      f"#s{{width:{int(u.get('w') or 320)}px;height:{int(u.get('h') or 50)}px;"
+      "margin:0 auto;overflow:hidden;}</style></head><body><div id='s'>"
+      "<script type='text/javascript'>atOptions = {'key' : '"
+      + str(u["key"]) + "','format' : 'iframe','height' : "
+      + str(int(u.get("h") or 50)) + ",'width' : "
+      + str(int(u.get("w") or 320)) + ",'params' : {}};</script>"
+      "<script type='text/javascript' src='" + str(u["src"])
+      + "'></script></div></body></html>")
+
+def ad_banner_main(placement):
+    """Subprocess: one small banner window. Exits quietly when ads
+    are off / unit missing / pywebview unavailable (slot collapses)."""
+    remote = get_config()
+    u = banner_unit(remote, placement)
+    if not ads_cfg(remote).get("enabled") or not u: return 0
+    try:
+        import webview
+    except Exception:
+        return 0
+    w, h = int(u.get("w") or 320), int(u.get("h") or 50)
+    refresh = max(30, min(600, int(ads_cfg(remote).get("refreshSec") or 60)))
+    html = banner_html(u)
+    base = str(u["src"]).rsplit("/", 1)[0] + "/"
+    win = webview.create_window("AutoDropCgm ကြော်ငြာ", html=html,
+                                width=w + 16, height=h + 44,
+                                resizable=False, on_top=False)
+    def _refresh():
+        while True:
+            time.sleep(refresh)
+            try: win.load_html(html, base_uri=base)
+            except Exception: return
+    threading.Thread(target=_refresh, daemon=True).start()
+    try:
+        webview.start()
+    except Exception:
+        return 0
+    return 0
+
 # ---------------- CLI (VPS) ----------------
 def cli(argv):
     cfg = load_cfg()
@@ -434,6 +584,9 @@ def gui():
     def run_selected():
         p = selected()
         if not p: return
+        if debugger_present():
+            messagebox.showwarning("AutoDropCgm",
+                "Debugger တွေ့လို့ Run ပိတ်ထားပါတယ်"); return
         if len(runner.running()) >= int(cfg["maxConcurrent"]):
             messagebox.showwarning("AutoDropCgm",
                 f"အများဆုံး {cfg['maxConcurrent']} ခု ပြည့်နေပြီ"); return
@@ -548,14 +701,22 @@ def gui():
         i = store_list.curselection()
         if i: detail.config(text=entries[i[0]].get("description", ""))
     store_list.bind("<<ListboxSelect>>", store_select)
+    gate_state = {}
     def do_download():
         i = store_list.curselection()
         if not i: return
         e = entries[i[0]]
+        if e.get("free") and not cached_member(cfg) \
+                and not gate_state.get(e["id"]):
+            if open_download_ad(remote):
+                gate_state[e["id"]] = True
+                messagebox.showinfo("AutoDropCgm",
+                    "ကြော်ငြာ ဖွင့်ပြီးပြီ — ပြန်လာပြီး Download ထပ်နှိပ်ပါ")
+                return
         if e.get("locked"):
             messagebox.showinfo("AutoDropCgm", t["locked"] + " — " + t["join"]); return
         try:
-            dest = download(cfg, e["id"]); refresh_scripts()
+            dest = download(cfg, e["id"], free=bool(e.get("free"))); refresh_scripts()
             messagebox.showinfo("AutoDropCgm", f"Download ပြီးပြီ ✅\n{dest}")
         except Exception as ex: messagebox.showerror("AutoDropCgm", str(ex))
     sr = tk.Frame(store, bg=BG); sr.pack(pady=6)
@@ -696,8 +857,81 @@ def gui():
                     nb.select(joinf)
         btn(win, t["cont"], cont, "#1f9d63").pack(pady=8)
         btn(win, t["freeuse"], win.destroy).pack()
+    # ---- ads wiring (v1.3, Android parity) ----
+    ad_proc = {"p": None, "placement": None}
+    def is_member_now():
+        return cached_member(cfg)
+    def stop_banner():
+        p = ad_proc["p"]
+        if p and p.poll() is None:
+            try: p.terminate()
+            except Exception: pass
+        ad_proc["p"] = None; ad_proc["placement"] = None
+    def sync_banner():
+        tab = nb.index(nb.select())
+        placement = {0: "dashboard", 1: "store"}.get(tab)
+        places = placements_for(remote, is_member_now())
+        want = placement if placement and places.get(placement) else None
+        # Log placement lives on the Dashboard tab on desktop.
+        if tab == 0 and places.get("log") and not want:
+            want = "dashboard"
+        if want == ad_proc["placement"] and ad_proc["p"] \
+                and ad_proc["p"].poll() is None:
+            return
+        stop_banner()
+        if not want or not banner_unit(remote, want): return
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--ad-banner", want]
+        else:
+            cmd = [sys.executable, os.path.abspath(__file__),
+                   "--ad-banner", want]
+        try:
+            ad_proc["p"] = subprocess.Popen(cmd,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ad_proc["placement"] = want
+        except Exception:
+            ad_proc["p"] = None
+    tab_events = {"n": 0}
+    def on_tab_changed(_=None):
+        tab_events["n"] += 1
+        sync_banner()
+        if tab_events["n"] > 1:  # first event is startup, not a switch
+            maybe_popunder(cfg, remote, is_member_now())
+    nb.bind("<<NotebookTabChanged>>", on_tab_changed)
+    root.protocol("WM_DELETE_WINDOW",
+                  lambda: (stop_banner(), root.destroy()))
+    # Re-sync after status refreshes (member <-> free changes slots).
+    _orig_refresh = refresh_status
+    def refresh_status_ads():
+        st = _orig_refresh(); sync_banner(); return st
+    refresh_status = refresh_status_ads
+    def check_version():
+        u = remote.get("updateDesktop") or {}
+        latest, minimum = u.get("latestVersion"), u.get("minVersion")
+        if not latest: return
+        below_latest = compare_version(VERSION, latest) < 0
+        below_min = minimum and compare_version(VERSION, minimum) < 0
+        if not below_latest and not below_min: return
+        force = bool(u.get("forceUpdate")) or below_min
+        if not force and cfg.get("dismissedUpdate") == latest: return
+        msg = (u.get("messageEn") if cfg.get("lang") == "en"
+               else u.get("messageMy")) or "Version အသစ် ရပါပြီ"
+        msg += f"\n\nလက်ရှိ: v{VERSION}  →  အသစ်: v{latest}"
+        if force:
+            messagebox.showwarning("⬆ Update လိုပါတယ်", msg)
+            webbrowser.open(u.get("updateUrl",
+                "https://stupidiots.github.io/script-runner/"))
+        elif messagebox.askyesno("⬆ Update ရပါပြီ",
+                                 msg + "\n\nUpdate လုပ်မလား?"):
+            webbrowser.open(u.get("updateUrl",
+                "https://stupidiots.github.io/script-runner/"))
+        else:
+            cfg["dismissedUpdate"] = latest; save_cfg(cfg)
+    threading.Thread(target=daily_ping, args=(cfg,), daemon=True).start()
     root.after(300, onboarding)
-    root.mainloop(); return 0
+    root.after(900, check_version)
+    root.after(1200, sync_banner)
+    root.mainloop(); stop_banner(); return 0
 
 def main():
     ap = argparse.ArgumentParser(prog="autodropcgm",
@@ -706,6 +940,8 @@ def main():
                     help="CLI mode for VPS/SSH (no display needed)")
     ap.add_argument("--version", action="version", version=VERSION)
     args = ap.parse_args()
+    if len(sys.argv) > 2 and sys.argv[1] == "--ad-banner":
+        return ad_banner_main(sys.argv[2])
     if args.cli is not None: return cli(args.cli)
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") \
             and not os.environ.get("WAYLAND_DISPLAY"):
