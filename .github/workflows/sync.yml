@@ -1,0 +1,18 @@
+name: Sync root APK
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync AutoDropCgm v1.1.0 to root
+        run: |
+          curl -fL -o AutoDropCgm.apk https://github.com/stupidiots/script-runner/releases/download/v1.1.0/AutoDropCgm.apk
+          ls -l AutoDropCgm.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add AutoDropCgm.apk
+          git commit -m "Update root AutoDropCgm.apk to v1.1.0" || echo "No changes"
+          git push
