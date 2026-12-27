@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AutoDropCgm Desktop v1.1 — Windows / Linux / VPS (GUI + CLI).
+"""AutoDropCgm Desktop v1.2 — Windows / Linux / VPS (GUI + CLI).
 
 Member gate, encrypted store packages and remote config are the same
 server system as the Android app (scriptstore worker). Desktop counts
@@ -10,7 +10,7 @@ import subprocess, sys, threading, time, urllib.parse, urllib.request
 import uuid, webbrowser, zipfile
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 API = os.environ.get("AUTODROPCGM_API",
                      "https://scriptstore.airdrop-scout.workers.dev")
 BOT = "AirdropScriptPrivate_bot"
@@ -187,8 +187,21 @@ class Runner:
                   if (p / "node_modules").is_dir()]
             if nm: env["NODE_PATH"] = os.pathsep.join(nm)
             p = subprocess.Popen(cmd, cwd=str(path.parent), env=env,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace")
+            try:  # manifest stdin txt (e.g. Kin free token)
+                fields, base = manifest_data(path)
+                for f in fields:
+                    if f.get("stdin"):
+                        tf = base / f["file"]
+                        if tf.exists():
+                            line = next((l.strip() for l in
+                                tf.read_text().splitlines()
+                                if l.strip() and not l.strip().startswith("#")), "")
+                            if line:
+                                p.stdin.write(line + "\n"); p.stdin.flush()
+            except Exception: pass
             self.procs[path] = p
             for line in p.stdout: self.log(f"[{path.name}] {line.rstrip()}")
             rc = p.wait()
@@ -210,6 +223,95 @@ def manifest_data(script_path):
             try: return json.loads(mf.read_text()).get("data", []), base
             except Exception: pass
     return [], script_path.parent
+
+
+# ---- txt bulk data setup (v1.2): user pastes txt only, app
+# converts to internal format (JSON where the script needs it) ----
+def _conv(f):
+    return f.get("converter") or f.get("form") or {}
+def _placeholder(text):
+    lines = [l.strip() for l in (text or "").splitlines()
+             if l.strip() and not l.strip().startswith("#")]
+    return not lines or lines == ["[]"] or lines == ["{}"]
+def txt_from_content(f, content):
+    if _placeholder(content): return ""
+    c = _conv(f); typ = c.get("type") or c.get("output") or "lines"
+    fields = c.get("fields") or []
+    if typ in ("lines", "raw") or not fields: return content.strip() + "\n"
+    try:
+        data = json.loads(content)
+        objs = data if typ == "jsonArray" else [data]
+        sep = c.get("sep") or ","
+        rows = [sep.join(str(o.get(ff["key"], "")) for ff in fields)
+                for o in objs if isinstance(o, dict)]
+        return "\n".join(rows) + "\n" if rows else ""
+    except Exception:
+        return ""
+def content_from_txt(f, txt, existing=""):
+    """Returns (content, error). Blank -> (None, None): keep existing."""
+    lines = [l.strip() for l in (txt or "").splitlines()
+             if l.strip() and not l.strip().startswith("#")
+             and not l.strip().startswith("//")]
+    if not lines: return None, None
+    c = _conv(f); typ = c.get("type") or c.get("output") or "lines"
+    fields = c.get("fields") or []
+    joined = (txt or "").strip()
+    if joined[:1] in "[{" and typ.startswith("json"):
+        try:
+            json.loads(joined); return joined + "\n", None
+        except Exception:
+            return None, "ပုံစံ မှားနေပါတယ် — ဥပမာအတိုင်း txt တစ်ကြောင်းစီ ထည့်ပါ"
+    if typ == "raw" or not fields:
+        return "\n".join(lines) + "\n", None
+    sep0 = c.get("sep") or ""
+    if sep0 == "|" and len(lines) == 1 and "," in lines[0]:
+        parts = [x.strip() for x in lines[0].split(",") if x.strip()]
+        if all("|" in x for x in parts): lines = parts
+    rows = []
+    for line in lines:
+        if len(fields) <= 1: rows.append([line]); continue
+        sep = sep0 if sep0 and sep0 in line else next(
+            (x for x in ("|", ",", "\t") if x in line), sep0)
+        parts = line.split(sep, len(fields) - 1) if sep else [line]
+        rows.append([(parts[i].strip() if i < len(parts) else "")
+                     for i in range(len(fields))])
+    for i, row in enumerate(rows):
+        for ff, v in zip(fields, row):
+            if ff.get("required", True) and not v:
+                return None, f"အကြောင်း {i+1}: {ff.get('label', ff['key'])} ထည့်ပေးပါ\nဥပမာ: {(f.get('example') or '').splitlines()[0] if f.get('example') else ''}"
+            if ff.get("type") == "email" and v and not re.match(
+                    r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+                return None, f"အကြောင်း {i+1}: Email ပုံစံ မှားနေပါတယ်: {v}"
+    if typ == "jsonObject":
+        try: obj = {} if _placeholder(existing) else json.loads(existing)
+        except Exception: obj = {}
+        for ff, v in zip(fields, rows[0]):
+            if v: obj[ff["key"]] = v
+        return json.dumps(obj, ensure_ascii=False, indent=1) + "\n", None
+    if typ == "jsonArray":
+        try: old = [] if _placeholder(existing) else json.loads(existing)
+        except Exception: old = []
+        first = fields[0]["key"]; out = []
+        for row in rows:
+            match = next((o for o in old if isinstance(o, dict)
+                          and o.get(first) == row[0] and row[0]), {})
+            obj = dict(match)
+            for ff, v in zip(fields, row):
+                if v: obj[ff["key"]] = v
+            out.append(obj)
+        return json.dumps(out, ensure_ascii=False, indent=1) + "\n", None
+    extra = {}
+    if c.get("preserveExtraCols") and sep0 and not _placeholder(existing):
+        for line in existing.splitlines():
+            parts = line.strip().split(sep0)
+            if len(parts) > len(fields):
+                extra[parts[0].strip()] = sep0.join(parts[len(fields):])
+    out_lines = []
+    for row in rows:
+        line = row[0] if len(fields) <= 1 or not sep0 else sep0.join(row)
+        if row[0] in extra: line += sep0 + extra[row[0]]
+        out_lines.append(line)
+    return "\n".join(out_lines) + "\n", None
 
 # ---------------- CLI (VPS) ----------------
 def cli(argv):
@@ -353,52 +455,70 @@ def gui():
         if not path: return
         fields, base = manifest_data(path)
         win = tk.Toplevel(root); win.title(t["data"]); win.configure(bg=BG)
-        win.geometry("640x560")
+        win.geometry("680x640")
         if not fields:
             lbl(win, "Manifest data မရှိပါ — script folder: " + str(base)).pack(padx=12, pady=12)
             btn(win, "Folder ဖွင့်မယ်", lambda: webbrowser.open(base.as_uri())).pack()
             return
+        lbl(win, "txt အနေနဲ့ အကုန် တစ်ခါတည်း paste ထည့်ပါ — တစ်ကြောင်း တစ်ခု။ "
+                 "JSON လိုရင် app က အလိုအလျောက် ပြောင်းပေးမယ်။").pack(
+                     anchor="w", padx=12, pady=8)
+        canvas = tk.Canvas(win, bg=BG, highlightthickness=0)
+        scroll = tk.Scrollbar(win, orient="vertical", command=canvas.yview)
+        inner = tk.Frame(canvas, bg=BG)
+        inner.bind("<Configure>", lambda e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor="nw", width=640)
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
         for f in fields:
-            lbl(win, f.get("label") or f["file"], 11, GOLD, True).pack(anchor="w", padx=12, pady=(10,2))
+            lbl(inner, (f.get("label") or f["file"]) + "  ·  txt",
+                11, GOLD, True).pack(anchor="w", padx=12, pady=(10, 2))
+            if f.get("example"):
+                lbl(inner, "ဒီပုံစံအတိုင်း ထည့်ပါ:\n" + f["example"] + "\n👇 အောက်အကွက်မှာ အကုန် paste ချလိုက်ပါ", 10, TXT).pack(
+                    anchor="w", padx=12)
             target = base / f["file"]
-            form = (f.get("form") or {}).get("fields") or []
-            entries = {}
-            if form:
-                for ff in form:
-                    r = tk.Frame(win, bg=BG); r.pack(fill="x", padx=12)
-                    lbl(r, ff.get("label", ff["key"]), 10, MUT).pack(side="left")
-                    e = tk.Entry(r, bg=CARD, fg=TXT, show="*" if ff.get("type") in
-                                 ("password","key","evmkey","token") else "")
-                    e.pack(side="left", fill="x", expand=True, padx=6)
-                    entries[ff["key"]] = e
-                def add_row(f=f, form=form, entries=entries, target=target):
-                    vals = [entries[ff["key"]].get().strip() for ff in form]
-                    if any(not v for v, ff in zip(vals, form) if ff.get("required")):
-                        messagebox.showwarning("AutoDropCgm", "လိုအပ်တာ ဖြည့်ပါ"); return
-                    sep = (f.get("form") or {}).get("sep", "|")
-                    if (f.get("form") or {}).get("output") == "jsonArray":
-                        cur = []
-                        if target.exists():
-                            try: cur = json.loads(target.read_text() or "[]")
-                            except Exception: cur = []
-                        cur.append({ff["key"]: v for ff, v in zip(form, vals)})
-                        target.write_text(json.dumps(cur, ensure_ascii=False, indent=1))
-                    else:
-                        with open(target, "a") as fh: fh.write(sep.join(vals) + "\n")
-                    messagebox.showinfo("AutoDropCgm", "သိမ်းပြီးပြီ ✅")
-                btn(win, "+ Add", add_row, "#1f9d63").pack(pady=6)
-            txt = tk.Text(win, bg=CARD, fg=TXT, height=5, font=("Monospace", 10))
+            txt = tk.Text(inner, bg=CARD, fg=TXT, height=7,
+                          font=("Monospace", 10))
             if target.exists():
-                try: txt.insert("1.0", target.read_text())
+                try: txt.insert("1.0", txt_from_content(
+                    f, target.read_text()))
                 except Exception: pass
-            txt.pack(fill="x", padx=12)
-            def save_raw(txt=txt, target=target):
-                val = txt.get("1.0", "end").strip()
-                if not val and target.exists() and target.read_text().strip():
-                    messagebox.showwarning("AutoDropCgm", "Blank က data မဖျက်ပါ"); return
-                target.write_text(val + ("\n" if val else ""))
+            txt.pack(fill="x", padx=12, pady=4)
+            err_lbl = lbl(inner, "", 10, "#ff6b6b", True)
+            err_lbl.pack(anchor="w", padx=12)
+            def save_bulk(txt=txt, target=target, f=f, err_lbl=err_lbl):
+                existing = target.read_text() if target.exists() else ""
+                content, err = content_from_txt(
+                    f, txt.get("1.0", "end"), existing)
+                if err:
+                    err_lbl.config(text="❌ " + err); return
+                err_lbl.config(text="")
+                if content is None:
+                    messagebox.showwarning("AutoDropCgm",
+                        "Blank က data မဖျက်ပါ"); return
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
                 messagebox.showinfo("AutoDropCgm", "သိမ်းပြီးပြီ ✅")
-            btn(win, "Save (paste)", save_raw).pack(pady=6)
+            def pick_file(txt=txt, f=f, err_lbl=err_lbl):
+                from tkinter import filedialog
+                path = filedialog.askopenfilename(
+                    title="လုပ်ပြီးသား ဖိုင်ရွေးပါ",
+                    filetypes=[("Data files", "*.txt *.json *.csv *.env"),
+                               ("All files", "*.*")])
+                if not path: return
+                try:
+                    content = open(path, encoding="utf-8", errors="ignore").read()
+                except Exception as ex:
+                    err_lbl.config(text="❌ ဖိုင်ဖတ်မရပါ: " + str(ex)); return
+                shown = txt_from_content(f, content)
+                txt.delete("1.0", "end")
+                txt.insert("1.0", shown if shown.strip() else content)
+                err_lbl.config(text="✔ ဖိုင်ထဲက data ထည့်ပြီးပြီ — SAVE နှိပ်ပါ")
+            btn(inner, "📂 လုပ်ပြီးသား ဖိုင်ရွေးထည့်မယ် (txt/json)",
+                pick_file, "#3a3a4a").pack(pady=(6, 0))
+            btn(inner, "SAVE", save_bulk, "#1f9d63").pack(pady=6)
 
     # Store tab
     free_cfg = remote.get("freeScripts", {})
