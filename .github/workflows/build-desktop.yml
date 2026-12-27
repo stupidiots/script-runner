@@ -4,6 +4,7 @@
 # Run manually (workflow_dispatch) -> artifact AutoDropCgm.exe,
 # or attach to release on tag desktop-v*.
 name: Build AutoDropCgm Desktop (Windows)
+
 on:
   workflow_dispatch:
   push:
@@ -30,3 +31,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/AutoDropCgm.exe
+permissions:
+  contents: write
