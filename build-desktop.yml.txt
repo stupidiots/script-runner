@@ -1,0 +1,55 @@
+name: Build AutoDropCgm Desktop (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+          pip install -r desktop/requirements.txt
+
+      # GUI build: double-click app, no console window.
+      - name: Build GUI exe
+        run: >
+          pyinstaller --onefile --windowed --name AutoDropCgm
+          desktop/autodropcgm.py
+
+      # CLI build: same source with a console, so --cli output is
+      # visible in cmd/PowerShell (a --windowed exe prints nothing).
+      - name: Build CLI exe
+        run: >
+          pyinstaller --onefile --console --name AutoDropCgm-CLI
+          desktop/autodropcgm.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoDropCgm-windows
+          path: |
+            dist/AutoDropCgm.exe
+            dist/AutoDropCgm-CLI.exe
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AutoDropCgm.exe
+            dist/AutoDropCgm-CLI.exe

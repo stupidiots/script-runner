@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""AutoDropCgm Desktop v1.0 — Windows / Linux / VPS (GUI + CLI).
+
+Member gate, encrypted store packages and remote config are the same
+server system as the Android app (scriptstore worker). Desktop counts
+as one bound device (member limit: 2 devices).
+"""
+import argparse, base64, hashlib, io, json, os, platform, re, shutil
+import subprocess, sys, threading, time, urllib.parse, urllib.request
+import uuid, webbrowser, zipfile
+from pathlib import Path
+
+VERSION = "1.0.0"
+API = os.environ.get("AUTODROPCGM_API",
+                     "https://scriptstore.airdrop-scout.workers.dev")
+BOT = "AirdropScriptPrivate_bot"
+HOME = Path(os.environ.get("AUTODROPCGM_HOME", Path.home() / ".autodropcgm"))
+SCRIPTS = HOME / "scripts"
+CFG_FILE = HOME / "config.json"
+DATA_NAMES = {"accounts.txt","account.txt","emails.txt","email.txt","tokens.json",
+  "token.json","tokens.txt","token.txt","wallet.txt","wallets.txt","cookies.txt",
+  "cookie.txt",".env","config.json","state.json","proxies.txt","proxy.txt",
+  "passwords.txt","keys.txt","key.txt","session.txt","data.txt","zoi_acc.txt"}
+
+L = {
+ "my": dict(dashboard="Dashboard", store="Script Store", settings="Settings",
+   join="Member ဝင်မယ်", run="Run", stop="Stop", runall="Run All",
+   stopall="Stop All", download="Download", data="Data Setup",
+   free="🆓 Free Script တွေ ဒီမှာယူပါ", refresh="Refresh",
+   username="Telegram username ထည့်ပါ", cont="ဆက်လုပ်မယ်",
+   freeuse="Free သုံးမယ်", copy="Copy", copied="Copy လုပ်ပြီးပြီ",
+   maxc="တစ်ပြိုင်နက် အများဆုံး script", lang="Language / ဘာသာစကား",
+   warn="RAM စားမယ်၊ စက်လေးပြီး crash ဖြစ်နိုင်တယ်။ ဆက်လုပ်မလား?",
+   warn_unlim="Unlimited: RAM ကုန်ပြီး app/စက် crash/restart ဖြစ်နိုင်တယ်။ ကိုယ့်တာဝန်နဲ့ကိုယ်။ ဆက်လုပ်မလား?",
+   locked="🔒 Member only", member="Private Member", freemode="Free mode"),
+ "en": dict(dashboard="Dashboard", store="Script Store", settings="Settings",
+   join="Join Member", run="Run", stop="Stop", runall="Run All",
+   stopall="Stop All", download="Download", data="Data Setup",
+   free="🆓 Get Free Scripts Here", refresh="Refresh",
+   username="Enter Telegram username", cont="Continue",
+   freeuse="Use Free", copy="Copy", copied="Copied",
+   maxc="Max simultaneous scripts", lang="Language",
+   warn="This uses more RAM and may crash. Continue?",
+   warn_unlim="Unlimited may exhaust RAM and crash the app/machine. At your own risk. Continue?",
+   locked="🔒 Member only", member="Private Member", freemode="Free mode"),
+}
+
+# ---------------- config / api ----------------
+def load_cfg():
+    HOME.mkdir(parents=True, exist_ok=True); SCRIPTS.mkdir(exist_ok=True)
+    cfg = {}
+    if CFG_FILE.exists():
+        try: cfg = json.loads(CFG_FILE.read_text())
+        except Exception: cfg = {}
+    cfg.setdefault("deviceId", "desktop-" + uuid.uuid4().hex)
+    cfg.setdefault("username", ""); cfg.setdefault("lang", "my")
+    cfg.setdefault("maxConcurrent", 12); cfg.setdefault("autoRestart", True)
+    save_cfg(cfg); return cfg
+
+def save_cfg(cfg):
+    HOME.mkdir(parents=True, exist_ok=True)
+    CFG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=1))
+
+def api(path, method="GET", body=None, raw=False):
+    req = urllib.request.Request(API + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json",
+                 "User-Agent": f"AutoDropCgmDesktop/{VERSION}"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = r.read()
+                return (data, dict(r.headers)) if raw else json.loads(data or b"{}")
+        except urllib.error.HTTPError as e:
+            data = e.read()
+            if raw:
+                raise RuntimeError(data.decode(errors="ignore") or f"HTTP {e.code}")
+            try: return json.loads(data or b"{}")
+            except Exception: raise RuntimeError(f"HTTP {e.code}")
+        except Exception:
+            if attempt == 2: raise
+            time.sleep(1)
+
+def check_member(cfg):
+    if not cfg.get("username"): return {"status": "free", "verified": False}
+    return api("/api/check", "POST", {"username": cfg["username"],
+        "deviceId": cfg["deviceId"], "appVersion": "desktop-" + VERSION})
+
+def get_config():
+    try: return api("/api/config")
+    except Exception: return {}
+
+def catalog(cfg):
+    q = urllib.parse.urlencode({"username": cfg.get("username",""),
+                                "deviceId": cfg["deviceId"]})
+    return api("/api/catalog?" + q).get("entries", [])
+
+def decrypt_pkg(data, headers):
+    if headers.get("X-Enc") != "aes-256-gcm": return data
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise RuntimeError("cryptography package လိုပါတယ်: pip install cryptography")
+    key = base64.b64decode(headers["X-Enc-Key"])
+    iv = base64.b64decode(headers["X-Enc-Iv"])
+    return AESGCM(key).decrypt(iv, data, None)
+
+def download(cfg, entry_id):
+    q = urllib.parse.urlencode({"username": cfg.get("username",""),
+        "deviceId": cfg["deviceId"], "enc": "1"})
+    data, headers = api(f"/api/download/{entry_id}?" + q, raw=True)
+    plain = decrypt_pkg(data, headers)
+    expect = headers.get("X-Plain-Sha256") or headers.get("X-Sha256")
+    if expect and hashlib.sha256(plain).hexdigest() != expect:
+        raise RuntimeError("package sha256 မကိုက်ပါ — ပြန် download လုပ်ပါ")
+    dest = SCRIPTS / entry_id; dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(plain)) as z:
+        for name in z.namelist():
+            target = (dest / name).resolve()
+            if not str(target).startswith(str(dest.resolve())): continue
+            if name.endswith("/"): target.mkdir(parents=True, exist_ok=True); continue
+            # preserve user data files on update
+            if target.exists() and Path(name).name.lower() in DATA_NAMES: continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name))
+    return dest
+
+# ---------------- scripts / runner ----------------
+def find_scripts():
+    out = []
+    if SCRIPTS.exists():
+        for p in sorted(SCRIPTS.rglob("*")):
+            if p.suffix in (".py", ".js") and "node_modules" not in p.parts:
+                out.append(p)
+    return out
+
+def interpreter(path):
+    if path.suffix == ".py":
+        exe = shutil.which("python3") or shutil.which("python")
+        if not exe: raise RuntimeError(
+            "Python မရှိပါ။ Windows: python.org က install လုပ်ပါ (Add to PATH)။ "
+            "Linux/VPS: sudo apt install python3")
+        return [exe, "-u", str(path)]
+    exe = shutil.which("node")
+    if not exe: raise RuntimeError(
+        "Node.js မရှိပါ။ nodejs.org က install လုပ်ပါ။ Linux/VPS: sudo apt install nodejs")
+    return [exe, str(path)]
+
+class Runner:
+    def __init__(self, log):
+        self.procs = {}; self.log = log; self.stop_flags = {}
+    def running(self): return [p for p in self.procs.values() if p.poll() is None]
+    def start(self, path, auto_restart=True):
+        path = Path(path)
+        if path in self.procs and self.procs[path].poll() is None: return
+        self.stop_flags[path] = False
+        threading.Thread(target=self._run, args=(path, auto_restart),
+                         daemon=True).start()
+    def _run(self, path, auto_restart):
+        delay = 5
+        while not self.stop_flags.get(path):
+            try: cmd = interpreter(path)
+            except RuntimeError as e: self.log(f"[{path.name}] {e}"); return
+            self.log(f"[{path.name}] ▶ စတင် run နေပါတယ်")
+            env = dict(os.environ, PYTHONUNBUFFERED="1")
+            # bundled node_modules beside script folder ancestors
+            nm = [str(p / "node_modules") for p in path.parents
+                  if (p / "node_modules").is_dir()]
+            if nm: env["NODE_PATH"] = os.pathsep.join(nm)
+            p = subprocess.Popen(cmd, cwd=str(path.parent), env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace")
+            self.procs[path] = p
+            for line in p.stdout: self.log(f"[{path.name}] {line.rstrip()}")
+            rc = p.wait()
+            self.log(f"[{path.name}] ■ ရပ်သွားပြီ (exit {rc})")
+            if self.stop_flags.get(path) or not auto_restart: break
+            self.log(f"[{path.name}] ↻ {delay}s အကြာ auto-restart")
+            time.sleep(delay); delay = min(delay * 2, 120)
+    def stop(self, path):
+        path = Path(path); self.stop_flags[path] = True
+        p = self.procs.get(path)
+        if p and p.poll() is None: p.terminate()
+    def stop_all(self):
+        for p in list(self.procs): self.stop(p)
+
+def manifest_data(script_path):
+    for base in [script_path.parent, script_path.parent.parent]:
+        mf = base / "scriptrunner.json"
+        if mf.exists():
+            try: return json.loads(mf.read_text()).get("data", []), base
+            except Exception: pass
+    return [], script_path.parent
+
+# ---------------- CLI (VPS) ----------------
+def cli(argv):
+    cfg = load_cfg()
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__); print(
+          "Usage: autodropcgm --cli <command>\n"
+          "  check                 member status\n"
+          "  username <name>       set Telegram username\n"
+          "  verify                get SR code, send it to @%s\n"
+          "  store                 list store scripts\n"
+          "  download <id>         download store script (member)\n"
+          "  list                  installed scripts\n"
+          "  run <id|path>         run script in foreground\n"
+          "  join                  payment info / join bot" % BOT); return 0
+    cmd = argv[0]
+    if cmd == "username" and len(argv) > 1:
+        cfg["username"] = argv[1].lstrip("@").lower(); save_cfg(cfg)
+        print(check_member(cfg))
+    elif cmd == "check": print(check_member(cfg))
+    elif cmd == "verify":
+        r = api("/api/verify/start", "POST",
+                {"username": cfg["username"], "deviceId": cfg["deviceId"]})
+        print("Code:", r.get("code"), "\nဒီ code ကို @%s ဆီ ပို့ပါ" % BOT)
+        for _ in range(60):
+            time.sleep(3)
+            q = urllib.parse.urlencode({"username": cfg["username"],
+                                        "deviceId": cfg["deviceId"]})
+            if api("/api/verify/status?" + q).get("verified"):
+                print("✅ Verified — member active"); return 0
+        print("Timeout — code ကို bot ဆီ ပို့ပြီးမှ ထပ်ကြိုးစားပါ"); return 1
+    elif cmd == "store":
+        for e in catalog(cfg):
+            print(("🔒 " if e.get("locked") else "✅ "), e["id"],
+                  e.get("name"), e.get("version"))
+    elif cmd == "download" and len(argv) > 1:
+        print("Downloaded:", download(cfg, argv[1]))
+    elif cmd == "list":
+        for p in find_scripts(): print(p.relative_to(SCRIPTS))
+    elif cmd == "run" and len(argv) > 1:
+        target = Path(argv[1])
+        if not target.exists():
+            cand = [p for p in find_scripts() if argv[1] in str(p)]
+            if not cand: print("script မတွေ့ပါ"); return 1
+            target = cand[0]
+        r = Runner(print); r.start(target, cfg.get("autoRestart", True))
+        try:
+            while True: time.sleep(1)
+        except KeyboardInterrupt: r.stop_all()
+    elif cmd == "join":
+        pay = get_config().get("payment", {})
+        print(json.dumps(pay, ensure_ascii=False, indent=1))
+        print("Screenshot ပို့ရန်: https://t.me/%s?start=join" % BOT)
+    else:
+        print("unknown command — --cli --help"); return 2
+    return 0
+
+# ---------------- GUI ----------------
+def gui():
+    try:
+        import tkinter as tk
+        from tkinter import ttk, messagebox, simpledialog
+    except Exception:
+        print("GUI မရပါ (display/tkinter မရှိ) — VPS မှာ CLI သုံးပါ: --cli --help")
+        return cli(["--help"])
+    cfg = load_cfg(); t = L[cfg.get("lang", "my")]
+    remote = get_config()
+    BG, CARD, GOLD, TXT, MUT = "#12101d", "#1d1a30", "#f5c542", "#f3efff", "#a79fd0"
+    root = tk.Tk(); root.title("AutoDropCgm Desktop v" + VERSION)
+    root.geometry("980x680"); root.configure(bg=BG)
+    style = ttk.Style(root); style.theme_use("clam")
+    style.configure("TNotebook", background=BG, borderwidth=0)
+    style.configure("TNotebook.Tab", background=CARD, foreground=TXT,
+                    padding=(18, 8), font=("Sans", 11, "bold"))
+    style.map("TNotebook.Tab", background=[("selected", GOLD)],
+              foreground=[("selected", "#111")])
+    def lbl(parent, text, size=11, color=TXT, bold=False):
+        return tk.Label(parent, text=text, bg=BG, fg=color,
+                        font=("Sans", size, "bold" if bold else "normal"),
+                        wraplength=900, justify="left")
+    def btn(parent, text, cmd, color="#7c4dff"):
+        return tk.Button(parent, text=text, command=cmd, bg=color, fg="white",
+            activebackground=GOLD, relief="flat", padx=14, pady=7,
+            font=("Sans", 11, "bold"), cursor="hand2")
+    header = tk.Frame(root, bg=BG); header.pack(fill="x", padx=16, pady=10)
+    lbl(header, "👑 AutoDropCgm", 20, GOLD, True).pack(side="left")
+    status_var = tk.StringVar(value="")
+    tk.Label(header, textvariable=status_var, bg=BG, fg=MUT,
+             font=("Sans", 11)).pack(side="left", padx=16)
+    nb = ttk.Notebook(root); nb.pack(fill="both", expand=True, padx=12, pady=6)
+    dash = tk.Frame(nb, bg=BG); store = tk.Frame(nb, bg=BG)
+    sett = tk.Frame(nb, bg=BG); joinf = tk.Frame(nb, bg=BG)
+    for f, name in [(dash,t["dashboard"]),(store,t["store"]),
+                    (joinf,t["join"]),(sett,t["settings"])]:
+        nb.add(f, text=name)
+
+    log_text = tk.Text(dash, bg="#0b0a14", fg="#d8ffd8", height=14,
+                       font=("Monospace", 10))
+    def log(msg):
+        root.after(0, lambda: (log_text.insert("end", msg + "\n"),
+                               log_text.see("end")))
+    runner = Runner(log)
+    script_list = tk.Listbox(dash, bg=CARD, fg=TXT, height=10,
+                             font=("Sans", 11), selectbackground="#7c4dff")
+    script_list.pack(fill="x", padx=10, pady=8)
+    paths = []
+    def refresh_scripts():
+        nonlocal paths; paths = find_scripts(); script_list.delete(0, "end")
+        for p in paths: script_list.insert("end", str(p.relative_to(SCRIPTS)))
+        lbl_count.config(text=f"Script {len(paths)} ခု • "
+            f"အများဆုံး {cfg['maxConcurrent']} ခု တစ်ပြိုင်နက်")
+    lbl_count = lbl(dash, ""); lbl_count.pack(anchor="w", padx=10)
+    def selected():
+        i = script_list.curselection()
+        return paths[i[0]] if i else None
+    def run_selected():
+        p = selected()
+        if not p: return
+        if len(runner.running()) >= int(cfg["maxConcurrent"]):
+            messagebox.showwarning("AutoDropCgm",
+                f"အများဆုံး {cfg['maxConcurrent']} ခု ပြည့်နေပြီ"); return
+        runner.start(p, cfg.get("autoRestart", True))
+    row = tk.Frame(dash, bg=BG); row.pack(pady=6)
+    btn(row, "▶ " + t["run"], run_selected, "#1f9d63").pack(side="left", padx=4)
+    btn(row, "■ " + t["stop"],
+        lambda: selected() and runner.stop(selected()), "#d6455a").pack(side="left", padx=4)
+    def run_all():
+        for p in paths[:int(cfg["maxConcurrent"])]:
+            runner.start(p, cfg.get("autoRestart", True))
+    btn(row, t["runall"], run_all, "#1f9d63").pack(side="left", padx=4)
+    btn(row, t["stopall"], runner.stop_all, "#d6455a").pack(side="left", padx=4)
+    btn(row, t["refresh"], refresh_scripts).pack(side="left", padx=4)
+    btn(row, t["data"], lambda: data_dialog(selected())).pack(side="left", padx=4)
+    log_text.pack(fill="both", expand=True, padx=10, pady=8)
+
+    def data_dialog(path):
+        if not path: return
+        fields, base = manifest_data(path)
+        win = tk.Toplevel(root); win.title(t["data"]); win.configure(bg=BG)
+        win.geometry("640x560")
+        if not fields:
+            lbl(win, "Manifest data မရှိပါ — script folder: " + str(base)).pack(padx=12, pady=12)
+            btn(win, "Folder ဖွင့်မယ်", lambda: webbrowser.open(base.as_uri())).pack()
+            return
+        for f in fields:
+            lbl(win, f.get("label") or f["file"], 11, GOLD, True).pack(anchor="w", padx=12, pady=(10,2))
+            target = base / f["file"]
+            form = (f.get("form") or {}).get("fields") or []
+            entries = {}
+            if form:
+                for ff in form:
+                    r = tk.Frame(win, bg=BG); r.pack(fill="x", padx=12)
+                    lbl(r, ff.get("label", ff["key"]), 10, MUT).pack(side="left")
+                    e = tk.Entry(r, bg=CARD, fg=TXT, show="*" if ff.get("type") in
+                                 ("password","key","evmkey","token") else "")
+                    e.pack(side="left", fill="x", expand=True, padx=6)
+                    entries[ff["key"]] = e
+                def add_row(f=f, form=form, entries=entries, target=target):
+                    vals = [entries[ff["key"]].get().strip() for ff in form]
+                    if any(not v for v, ff in zip(vals, form) if ff.get("required")):
+                        messagebox.showwarning("AutoDropCgm", "လိုအပ်တာ ဖြည့်ပါ"); return
+                    sep = (f.get("form") or {}).get("sep", "|")
+                    if (f.get("form") or {}).get("output") == "jsonArray":
+                        cur = []
+                        if target.exists():
+                            try: cur = json.loads(target.read_text() or "[]")
+                            except Exception: cur = []
+                        cur.append({ff["key"]: v for ff, v in zip(form, vals)})
+                        target.write_text(json.dumps(cur, ensure_ascii=False, indent=1))
+                    else:
+                        with open(target, "a") as fh: fh.write(sep.join(vals) + "\n")
+                    messagebox.showinfo("AutoDropCgm", "သိမ်းပြီးပြီ ✅")
+                btn(win, "+ Add", add_row, "#1f9d63").pack(pady=6)
+            txt = tk.Text(win, bg=CARD, fg=TXT, height=5, font=("Monospace", 10))
+            if target.exists():
+                try: txt.insert("1.0", target.read_text())
+                except Exception: pass
+            txt.pack(fill="x", padx=12)
+            def save_raw(txt=txt, target=target):
+                val = txt.get("1.0", "end").strip()
+                if not val and target.exists() and target.read_text().strip():
+                    messagebox.showwarning("AutoDropCgm", "Blank က data မဖျက်ပါ"); return
+                target.write_text(val + ("\n" if val else ""))
+                messagebox.showinfo("AutoDropCgm", "သိမ်းပြီးပြီ ✅")
+            btn(win, "Save (paste)", save_raw).pack(pady=6)
+
+    # Store tab
+    free_cfg = remote.get("freeScripts", {})
+    lbl(store, t["free"], 14, GOLD, True).pack(anchor="w", padx=12, pady=(10,2))
+    fr = tk.Frame(store, bg=BG); fr.pack(anchor="w", padx=12)
+    btn(fr, "Free Scripts ဖွင့်မယ်", lambda: webbrowser.open(
+        free_cfg.get("url", "https://scriptmini.airdrop-scout.workers.dev/")),
+        "#1f9d63").pack(side="left", padx=4)
+    btn(fr, "Bot ဖွင့်မယ်", lambda: webbrowser.open(
+        free_cfg.get("botUrl", "https://t.me/rockyscript_bot"))).pack(side="left", padx=4)
+    store_list = tk.Listbox(store, bg=CARD, fg=TXT, height=14,
+                            font=("Sans", 11), selectbackground="#7c4dff")
+    store_list.pack(fill="x", padx=12, pady=10)
+    detail = lbl(store, "", 10, MUT); detail.pack(anchor="w", padx=12)
+    entries = []
+    def refresh_store():
+        nonlocal entries
+        try: entries = catalog(cfg)
+        except Exception as e:
+            messagebox.showerror("AutoDropCgm", str(e)); return
+        store_list.delete(0, "end")
+        for e in entries:
+            store_list.insert("end", ("🔒 " if e.get("locked") else "✅ ") +
+                              f"{e.get('name')}  v{e.get('version')}")
+    def store_select(_=None):
+        i = store_list.curselection()
+        if i: detail.config(text=entries[i[0]].get("description", ""))
+    store_list.bind("<<ListboxSelect>>", store_select)
+    def do_download():
+        i = store_list.curselection()
+        if not i: return
+        e = entries[i[0]]
+        if e.get("locked"):
+            messagebox.showinfo("AutoDropCgm", t["locked"] + " — " + t["join"]); return
+        try:
+            dest = download(cfg, e["id"]); refresh_scripts()
+            messagebox.showinfo("AutoDropCgm", f"Download ပြီးပြီ ✅\n{dest}")
+        except Exception as ex: messagebox.showerror("AutoDropCgm", str(ex))
+    sr = tk.Frame(store, bg=BG); sr.pack(pady=6)
+    btn(sr, "⬇ " + t["download"], do_download, "#7c4dff").pack(side="left", padx=4)
+    btn(sr, t["refresh"], refresh_store).pack(side="left", padx=4)
+
+    # Join tab
+    pay = remote.get("payment", {}) or {}
+    lbl(joinf, t["join"], 16, GOLD, True).pack(anchor="w", padx=14, pady=10)
+    lbl(joinf, f"{pay.get('price',10000):,} {pay.get('currency','MMK')} / "
+               f"{pay.get('periodMy','၁ နှစ်')}").pack(anchor="w", padx=14)
+    for name, num, holder in [("KBZPay", pay.get("kbzpay","09779883420"),
+                               pay.get("kbzpayName","")),
+                              ("Wave", pay.get("wave","09779883420"),
+                               pay.get("waveName",""))]:
+        r = tk.Frame(joinf, bg=BG); r.pack(anchor="w", padx=14, pady=6)
+        lbl(r, f"{name}: {num}  ({holder})", 14, TXT, True).pack(side="left")
+        btn(r, t["copy"], lambda n=num: (root.clipboard_clear(),
+            root.clipboard_append(n), messagebox.showinfo("AutoDropCgm", t["copied"])),
+            "#1f9d63").pack(side="left", padx=8)
+    lbl(joinf, pay.get("noteMy", ""), 10, MUT).pack(anchor="w", padx=14, pady=8)
+    btn(joinf, "Bot မှာ Screenshot ပို့မယ်", lambda: webbrowser.open(
+        pay.get("joinUrl", f"https://t.me/{BOT}?start=join")),
+        "#7c4dff").pack(anchor="w", padx=14, pady=8)
+
+    # Settings tab
+    lbl(sett, t["lang"], 12, GOLD, True).pack(anchor="w", padx=14, pady=(12,4))
+    lang_var = tk.StringVar(value=cfg.get("lang", "my"))
+    for val, name in [("my", "မြန်မာ"), ("en", "English")]:
+        tk.Radiobutton(sett, text=name, variable=lang_var, value=val, bg=BG,
+            fg=TXT, selectcolor=CARD, command=lambda: (
+                cfg.update(lang=lang_var.get()), save_cfg(cfg),
+                messagebox.showinfo("AutoDropCgm", "Restart app"))).pack(anchor="w", padx=20)
+    lbl(sett, t["maxc"], 12, GOLD, True).pack(anchor="w", padx=14, pady=(14,4))
+    max_var = tk.StringVar(value=str(cfg["maxConcurrent"]))
+    def set_max():
+        v = max_var.get()
+        if v == "Unlimited":
+            if not messagebox.askyesno("AutoDropCgm", t["warn_unlim"]): return
+            cfg["maxConcurrent"] = 50
+        else:
+            if int(v) > 12 and not messagebox.askyesno("AutoDropCgm", t["warn"]):
+                return
+            cfg["maxConcurrent"] = int(v)
+        save_cfg(cfg); refresh_scripts()
+    ttk.Combobox(sett, textvariable=max_var, state="readonly",
+        values=["4","8","12","16","20","30","Unlimited"]).pack(anchor="w", padx=20)
+    btn(sett, "Save", set_max, "#1f9d63").pack(anchor="w", padx=20, pady=8)
+    ar = tk.BooleanVar(value=cfg.get("autoRestart", True))
+    tk.Checkbutton(sett, text="Auto-restart", variable=ar, bg=BG, fg=TXT,
+        selectcolor=CARD, command=lambda: (cfg.update(autoRestart=ar.get()),
+        save_cfg(cfg))).pack(anchor="w", padx=20, pady=6)
+    lbl(sett, f"Device ID: {cfg['deviceId'][:24]}…  •  Scripts: {SCRIPTS}",
+        9, MUT).pack(anchor="w", padx=14, pady=10)
+
+    def refresh_status():
+        try: st = check_member(cfg)
+        except Exception: st = {"status": "free"}
+        if st.get("status") == "member" and st.get("verified"):
+            status_var.set(f"@{cfg['username']} • ⭐ {t['member']} "
+                           f"({st.get('expiry') or ''})")
+        elif cfg.get("username"):
+            status_var.set(f"@{cfg['username']} • {st.get('status')}")
+        else: status_var.set(t["freemode"])
+        refresh_store(); refresh_scripts()
+        return st
+
+    def verify_dialog():
+        try:
+            r = api("/api/verify/start", "POST",
+                    {"username": cfg["username"], "deviceId": cfg["deviceId"]})
+        except Exception as e:
+            messagebox.showerror("AutoDropCgm", str(e)); return
+        code = r.get("code", "")
+        win = tk.Toplevel(root); win.title("Verification Code")
+        win.configure(bg=BG); win.geometry("460x300")
+        lbl(win, f"ဒီ code ကို @{BOT} ဆီ ပို့ပါ:", 12).pack(padx=16, pady=12)
+        code_lbl = tk.Label(win, text=code, bg=CARD, fg=GOLD,
+                            font=("Monospace", 26, "bold"), padx=20, pady=12,
+                            cursor="hand2")
+        code_lbl.pack(padx=16)
+        def copy_code():
+            root.clipboard_clear(); root.clipboard_append(code)
+            messagebox.showinfo("AutoDropCgm", t["copied"])
+        code_lbl.bind("<Button-1>", lambda e: copy_code())
+        r2 = tk.Frame(win, bg=BG); r2.pack(pady=14)
+        btn(r2, t["copy"], copy_code, "#1f9d63").pack(side="left", padx=4)
+        btn(r2, "BOT ဖွင့်ရန်", lambda: (copy_code(),
+            webbrowser.open(f"https://t.me/{BOT}"))).pack(side="left", padx=4)
+        def poll():
+            if not win.winfo_exists(): return
+            try:
+                q = urllib.parse.urlencode({"username": cfg["username"],
+                                            "deviceId": cfg["deviceId"]})
+                if api("/api/verify/status?" + q).get("verified"):
+                    win.destroy(); refresh_status()
+                    messagebox.showinfo("AutoDropCgm", "✅ Member active")
+                    return
+            except Exception: pass
+            win.after(3000, poll)
+        poll()
+
+    def onboarding():
+        if cfg.get("username"):
+            st = refresh_status()
+            if st.get("status") == "member" and not st.get("verified"):
+                verify_dialog()
+            return
+        win = tk.Toplevel(root); win.title("AutoDropCgm"); win.configure(bg=BG)
+        win.geometry("460x320"); win.grab_set()
+        lbl(win, "👑 AutoDropCgm", 18, GOLD, True).pack(pady=14)
+        lbl(win, t["username"]).pack()
+        e = tk.Entry(win, bg=CARD, fg=TXT, font=("Sans", 14), justify="center")
+        e.pack(padx=30, pady=12, fill="x"); e.focus()
+        def cont():
+            name = e.get().strip().lstrip("@").lower()
+            if not re.fullmatch(r"[a-z0-9_]{3,32}", name):
+                messagebox.showwarning("AutoDropCgm", "username မမှန်ပါ"); return
+            cfg["username"] = name; save_cfg(cfg); win.destroy()
+            st = refresh_status()
+            if st.get("status") == "member" and not st.get("verified"):
+                verify_dialog()
+            elif st.get("status") != "member":
+                if messagebox.askyesno("AutoDropCgm",
+                    "Member မဟုတ်သေးပါ။ Member ဝင်မလား? (No = Free သုံးမယ်)"):
+                    nb.select(joinf)
+        btn(win, t["cont"], cont, "#1f9d63").pack(pady=8)
+        btn(win, t["freeuse"], win.destroy).pack()
+    root.after(300, onboarding)
+    root.mainloop(); return 0
+
+def main():
+    ap = argparse.ArgumentParser(prog="autodropcgm",
+        description="AutoDropCgm Desktop v" + VERSION)
+    ap.add_argument("--cli", nargs=argparse.REMAINDER,
+                    help="CLI mode for VPS/SSH (no display needed)")
+    ap.add_argument("--version", action="version", version=VERSION)
+    args = ap.parse_args()
+    if args.cli is not None: return cli(args.cli)
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") \
+            and not os.environ.get("WAYLAND_DISPLAY"):
+        print("Display မရှိပါ — VPS CLI mode သုံးပါ:\n"
+              "  autodropcgm --cli --help")
+        return cli(["--help"])
+    return gui()
+
+if __name__ == "__main__":
+    raise SystemExit(main())
