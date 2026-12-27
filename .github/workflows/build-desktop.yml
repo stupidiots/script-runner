@@ -2,6 +2,9 @@ name: Build AutoDropCgm Desktop (Windows)
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
 
 permissions:
   contents: write
@@ -41,15 +44,11 @@ jobs:
             dist/README-desktop.md
           if-no-files-found: error
 
-      - name: Attach to latest release (if exists)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = gh release view --json tagName -q .tagName 2>$null
-          if ($tag) {
-            Write-Host "Uploading desktop exes to release $tag"
-            gh release upload $tag dist/AutoDropCgm.exe dist/AutoDropCgm-CLI.exe --clobber
-          } else {
-            Write-Host "No release found; artifact only."
-          }
+      - name: Attach to release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AutoDropCgm.exe
+            dist/AutoDropCgm-CLI.exe
+            dist/README-desktop.md
