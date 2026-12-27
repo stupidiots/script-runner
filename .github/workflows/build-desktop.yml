@@ -2,10 +2,9 @@ name: Build AutoDropCgm Desktop (Windows)
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "desktop/**"
-      - ".github/workflows/build-desktop.yml"
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -24,15 +23,33 @@ jobs:
           pip install -r desktop/requirements.txt
           pip install pyinstaller
 
-      - name: Build exe
-        run: >
-          pyinstaller --noconfirm --onefile --windowed
-          --name AutoDropCgm
-          desktop/autodropcgm.py
+      - name: Build GUI + CLI exes
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name AutoDropCgm desktop/autodropcgm.py
+          pyinstaller --noconfirm --onefile --console --name AutoDropCgm-CLI desktop/autodropcgm.py
+          Copy-Item desktop/README.md dist/README-desktop.md -ErrorAction SilentlyContinue
+          Get-ChildItem dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: AutoDropCgm-windows
-          path: dist/AutoDropCgm.exe
+          path: |
+            dist/AutoDropCgm.exe
+            dist/AutoDropCgm-CLI.exe
+            dist/README-desktop.md
           if-no-files-found: error
+
+      - name: Attach to latest release (if exists)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = gh release view --json tagName -q .tagName 2>$null
+          if ($tag) {
+            Write-Host "Uploading desktop exes to release $tag"
+            gh release upload $tag dist/AutoDropCgm.exe dist/AutoDropCgm-CLI.exe --clobber
+          } else {
+            Write-Host "No release found; artifact only."
+          }
