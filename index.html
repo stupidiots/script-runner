@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script Runner v1.0.3 — Python / Node Script တွေကို ဖုန်းထဲကနေ တိုက်ရိုက်မောင်းပါ</title>
+<meta name="description" content="Script Runner v1.0.3 Android app — Folder import နဲ့ .py / .js script တွေကို တစ်ပြိုင်နက် run ပါ။ In-app Store, Member private scripts နဲ့ Data Setup form ပါဝင်ပါတယ်။">
+<meta name="theme-color" content="#0b0b10">
+<meta property="og:title" content="Script Runner v1.0.3">
+<meta property="og:description" content="Python / Node script တွေကို Android ဖုန်းထဲကနေ တိုက်ရိုက်မောင်းနိုင်တဲ့ app။ Folder import, concurrent run, in-app Store နဲ့ Member private scripts။">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314141d'/%3E%3Cpath d='M22 18l20 14-20 14z' fill='%23d4af37'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#0b0b10; --bg2:#101018; --card:#15151f; --card2:#1a1a28;
+    --line:#262638; --text:#f2ead8; --muted:#b8b0a0; --dim:#8a8474;
+    --gold:#d4af37; --gold2:#f0d27a; --gold-dim:#8a742a;
+    --green:#7fc97f; --radius:18px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:
+      radial-gradient(900px 480px at 50% -120px, rgba(212,175,55,.14), transparent 60%),
+      radial-gradient(700px 420px at 90% 30%, rgba(212,175,55,.05), transparent 60%),
+      var(--bg);
+    color:var(--text);
+    font-family:"Noto Sans Myanmar","Pyidaungsu","Myanmar Text",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    line-height:1.75; -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--gold2)}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 18px}
+  /* header */
+  header{position:sticky;top:0;z-index:20;background:rgba(11,11,16,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:12px;padding:12px 0}
+  .logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(145deg,#1e1e2c,#12121c);border:1px solid var(--gold-dim);display:flex;align-items:center;justify-content:center;flex:none}
+  .logo svg{width:20px;height:20px}
+  .brand{font-weight:800;font-size:18px;letter-spacing:.2px;line-height:1.25}
+  .brand small{display:block;font-weight:500;font-size:12px;color:var(--muted)}
+  .bar .sp{flex:1}
+  .ver{font-size:12px;font-weight:700;color:#141005;background:linear-gradient(180deg,var(--gold2),var(--gold));border-radius:999px;padding:3px 11px;white-space:nowrap}
+  .btn{display:inline-flex;align-items:center;gap:9px;justify-content:center;text-decoration:none;font-weight:800;border-radius:14px;transition:transform .15s ease, box-shadow .15s ease}
+  .btn:active{transform:scale(.98)}
+  .btn-gold{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1405;box-shadow:0 10px 28px rgba(212,175,55,.28)}
+  .btn-gold:hover{box-shadow:0 12px 34px rgba(212,175,55,.42)}
+  .btn-sm{padding:9px 16px;font-size:14px}
+  .btn-lg{padding:16px 30px;font-size:18px;width:100%;max-width:420px}
+  .btn-ghost{border:1px solid var(--line);color:var(--text);background:var(--card)}
+  /* hero */
+  .hero{padding:44px 0 8px;text-align:center}
+  .eyebrow{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:1.6px;color:var(--gold);border:1px solid var(--gold-dim);border-radius:999px;padding:4px 14px;margin-bottom:18px;text-transform:uppercase}
+  h1{font-size:clamp(32px,7.5vw,54px);line-height:1.3;font-weight:900}
+  h1 .g{background:linear-gradient(180deg,var(--gold2),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{max-width:640px;margin:16px auto 0;color:var(--muted);font-size:clamp(15.5px,2.6vw,18px)}
+  .cta{margin:28px auto 0;display:flex;flex-direction:column;align-items:center;gap:12px}
+  .dl-note{font-size:13.5px;color:var(--dim);max-width:520px}
+  .dl-note b{color:var(--muted)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:20px auto 0;max-width:640px}
+  .chip{font-size:13px;color:var(--muted);border:1px solid var(--line);background:rgba(21,21,31,.7);border-radius:999px;padding:5px 13px}
+  .chip b{color:var(--gold2);font-weight:700}
+  /* phone mockup */
+  .phone-zone{padding:38px 0 6px;display:flex;justify-content:center}
+  .phone{width:min(300px,86vw);border-radius:38px;background:#0e0e16;border:1px solid #33334a;padding:11px;box-shadow:0 34px 70px rgba(0,0,0,.6),0 0 0 1px rgba(212,175,55,.08),0 0 70px rgba(212,175,55,.10)}
+  .screen{border-radius:29px;background:linear-gradient(180deg,#14141f,#0f0f17);overflow:hidden;padding:18px 16px 20px;min-height:520px;display:flex;flex-direction:column;gap:12px}
+  .notch{width:92px;height:20px;background:#0a0a10;border-radius:999px;margin:-8px auto 2px}
+  .scr-head{display:flex;align-items:center;gap:9px}
+  .scr-logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(145deg,#23233a,#14141f);border:1px solid var(--gold-dim);display:flex;align-items:center;justify-content:center}
+  .scr-logo svg{width:15px;height:15px}
+  .scr-title{font-weight:800;font-size:15px;line-height:1.3}
+  .scr-title small{display:block;color:var(--dim);font-weight:500;font-size:11px}
+  .member-pill{margin-left:auto;font-size:10.5px;font-weight:800;color:#141005;background:linear-gradient(180deg,var(--gold2),var(--gold));border-radius:999px;padding:2px 9px}
+  .stat-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .stat{background:var(--card2);border:1px solid var(--line);border-radius:13px;padding:9px 6px;text-align:center}
+  .stat b{display:block;font-size:17px;color:var(--gold2);line-height:1.35}
+  .stat span{font-size:10.5px;color:var(--dim)}
+  .scr-label{font-size:11.5px;font-weight:700;letter-spacing:1px;color:var(--dim);text-transform:uppercase;margin-top:2px}
+  .job{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 13px}
+  .job-top{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 9px rgba(127,201,127,.9);flex:none;animation:pulse 1.8s ease-in-out infinite}
+  .dot.idle{background:var(--gold);box-shadow:0 0 9px rgba(212,175,55,.8)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+  .job .tag{margin-left:auto;font-size:10px;font-weight:800;border-radius:6px;padding:1px 7px;background:rgba(212,175,55,.14);color:var(--gold2);border:1px solid rgba(212,175,55,.35)}
+  .job .log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--muted);margin-top:5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .job .log .ok{color:var(--green)}
+  .bar-track{height:5px;border-radius:99px;background:#23233a;margin-top:9px;overflow:hidden}
+  .bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--gold-dim),var(--gold2))}
+  .scr-nav{margin-top:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;border-top:1px solid var(--line);padding-top:12px;text-align:center}
+  .scr-nav div{font-size:10.5px;color:var(--dim)}
+  .scr-nav div.on{color:var(--gold2);font-weight:800}
+  .scr-nav i{display:block;font-style:normal;font-size:16px;line-height:1.4}
+  /* sections */
+  section{padding:44px 0 4px}
+  h2{font-size:clamp(24px,5vw,34px);font-weight:900;line-height:1.4;text-align:center}
+  h2 .g{color:var(--gold2)}
+  .sec-sub{text-align:center;color:var(--muted);max-width:620px;margin:10px auto 0;font-size:15.5px}
+  .grid{display:grid;grid-template-columns:1fr;gap:14px;margin-top:28px}
+  @media(min-width:640px){.grid{grid-template-columns:1fr 1fr}}
+  @media(min-width:960px){.grid{grid-template-columns:1fr 1fr 1fr}}
+  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+  .card .ic{width:44px;height:44px;border-radius:12px;background:rgba(212,175,55,.12);border:1px solid rgba(212,175,55,.35);display:flex;align-items:center;justify-content:center;font-size:21px;margin-bottom:13px}
+  .card h3{font-size:17.5px;font-weight:800;line-height:1.5;margin-bottom:6px}
+  .card p{color:var(--muted);font-size:14.5px}
+  .card code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:var(--gold2);background:rgba(212,175,55,.1);border-radius:6px;padding:0 6px}
+  /* ads — in-flow only, never overlay */
+  .ad{margin:36px auto 0;text-align:center;max-width:100%;overflow:hidden}
+  .ad .ad-label{display:block;font-size:10.5px;letter-spacing:1.4px;color:var(--dim);text-transform:uppercase;margin-bottom:6px}
+  .ad-320{min-height:50px}
+  .ad-300{min-height:250px}
+  .ad iframe{max-width:100%}
+  /* steps */
+  .steps{display:grid;grid-template-columns:1fr;gap:14px;margin-top:28px}
+  @media(min-width:820px){.steps{grid-template-columns:1fr 1fr 1fr}}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+  .step .num{width:34px;height:34px;border-radius:50%;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1405;font-weight:900;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+  .step h3{font-size:16.5px;font-weight:800;margin-bottom:5px;line-height:1.55}
+  .step p{color:var(--muted);font-size:14.5px}
+  /* comparison */
+  .table-card{margin-top:28px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:14.5px}
+  th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  th{background:var(--card2);font-size:15px}
+  th.mem,td.mem{color:var(--gold2)}
+  td:first-child{color:var(--muted);width:44%}
+  .yes{color:var(--green);font-weight:800}
+  .no{color:var(--dim)}
+  /* member */
+  .member-box{margin-top:28px;border:1px solid var(--gold-dim);border-radius:22px;padding:28px 22px;background:linear-gradient(180deg,rgba(212,175,55,.09),rgba(21,21,31,.4))}
+  .price{text-align:center;margin:14px 0 4px}
+  .price b{font-size:clamp(30px,6vw,42px);color:var(--gold2);font-weight:900}
+  .price span{color:var(--muted)}
+  .msteps{max-width:640px;margin:20px auto 0;display:flex;flex-direction:column;gap:13px}
+  .mstep{display:flex;gap:13px;align-items:flex-start;background:rgba(11,11,16,.45);border:1px solid var(--line);border-radius:14px;padding:15px 17px}
+  .mstep .num{width:29px;height:29px;flex:none;border-radius:50%;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1405;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:14px;margin-top:2px}
+  .mstep p{font-size:15px;color:var(--muted)}
+  .mstep p b{color:var(--text)}
+  .mstep code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;color:var(--gold2);background:rgba(212,175,55,.12);border-radius:6px;padding:0 7px;word-break:break-all}
+  .member-cta{text-align:center;margin-top:24px}
+  /* faq */
+  .faq{max-width:760px;margin:26px auto 0;display:flex;flex-direction:column;gap:11px}
+  details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 19px}
+  summary{cursor:pointer;font-weight:800;font-size:15.5px;line-height:1.6;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"+";float:right;color:var(--gold);font-weight:900;font-size:19px;line-height:1.3}
+  details[open] summary::after{content:"–"}
+  details p{color:var(--muted);font-size:14.5px;margin-top:9px}
+  details code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:var(--gold2)}
+  /* final + footer */
+  .final{text-align:center;padding:52px 0 10px}
+  .final .cta{margin-top:22px}
+  footer{margin-top:48px;border-top:1px solid var(--line);padding:26px 0 40px;text-align:center;color:var(--dim);font-size:13.5px}
+  footer .fl{font-weight:800;color:var(--muted);font-size:15px;margin-bottom:5px}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:#1d1d2c;border:1px solid var(--gold-dim);color:var(--text);border-radius:12px;padding:11px 18px;font-size:14px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;z-index:50;max-width:92vw;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 4.5v15l13-7.5z" fill="#d4af37"/></svg></div>
+    <div class="brand">Script Runner<small>Python · Node · Android</small></div>
+    <div class="sp"></div>
+    <span class="ver">v1.0.3</span>
+    <a class="btn btn-gold btn-sm dl" href="ScriptRunner.apk" download>⬇ Download</a>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- HERO -->
+  <div class="hero">
+    <span class="eyebrow">Airdrop Script Private</span>
+    <h1>Script တွေကို ဖုန်းထဲကနေ<br><span class="g">တိုက်ရိုက် မောင်းပါ</span></h1>
+    <p class="sub">Script Runner က Python (<b>.py</b>) နဲ့ Node.js (<b>.js</b>) script တွေကို Android ဖုန်းပေါ်မှာတင် run နိုင်တဲ့ app ပါ။ Folder တစ်ခုလုံး import လုပ်ပြီး script အများကြီးကို တစ်ပြိုင်နက် မောင်းထားနိုင်ပါတယ် — Termux သီးသန့် ပြင်စရာမလိုတော့ပါဘူး။</p>
+    <div class="cta">
+      <a class="btn btn-gold btn-lg dl" href="ScriptRunner.apk" download>⬇&nbsp; Script Runner v1.0.3 Download</a>
+      <p class="dl-note">Android APK · <b>ScriptRunner.apk</b> · Free version နဲ့ အရင်စမ်းကြည့်နိုင်ပါတယ်<br>
+      Download မစရင် ဒီ page ကို refresh လုပ်ပြီး ထပ်နှိပ်ကြည့်ပါ။ မရသေးရင် <a href="https://t.me/AirdropScriptPrivate_bot">@AirdropScriptPrivate_bot</a> ကနေ တောင်းယူနိုင်ပါတယ်။</p>
+    </div>
+    <div class="chips">
+      <span class="chip"><b>.py</b> + <b>.js</b> နှစ်မျိုးလုံး</span>
+      <span class="chip">တစ်ပြိုင်နက် <b>concurrent run</b></span>
+      <span class="chip">In-app <b>Store</b></span>
+      <span class="chip">မြန်မာ / English</span>
+    </div>
+  </div>
+
+  <!-- PHONE MOCKUP (CSS only) -->
+  <div class="phone-zone" aria-hidden="true">
+    <div class="phone"><div class="screen">
+      <div class="notch"></div>
+      <div class="scr-head">
+        <div class="scr-logo"><svg viewBox="0 0 24 24" fill="none"><path d="M7 4.5v15l13-7.5z" fill="#d4af37"/></svg></div>
+        <div class="scr-title">Script Runner<small>Dashboard</small></div>
+        <span class="member-pill">MEMBER</span>
+      </div>
+      <div class="stat-row">
+        <div class="stat"><b>6</b><span>Running</span></div>
+        <div class="stat"><b>12</b><span>Scripts</span></div>
+        <div class="stat"><b>98%</b><span>Success</span></div>
+      </div>
+      <div class="scr-label">မောင်းနေသော script များ</div>
+      <div class="job">
+        <div class="job-top"><span class="dot"></span>daily_mining.py<span class="tag">PYTHON</span></div>
+        <div class="log">[12:04] account 18/20 <span class="ok">✓ claimed</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:82%"></div></div>
+      </div>
+      <div class="job">
+        <div class="job-top"><span class="dot"></span>quest_runner.js<span class="tag">NODE</span></div>
+        <div class="log">[12:04] quest 7/9 <span class="ok">✓ done</span> · next in 04:12</div>
+        <div class="bar-track"><div class="bar-fill" style="width:64%"></div></div>
+      </div>
+      <div class="job">
+        <div class="job-top"><span class="dot idle"></span>checkin.py<span class="tag">PYTHON</span></div>
+        <div class="log">[12:03] waiting · daily check-in ready</div>
+        <div class="bar-track"><div class="bar-fill" style="width:35%"></div></div>
+      </div>
+      <div class="scr-nav">
+        <div class="on"><i>⌂</i>Home</div>
+        <div><i>▶</i>Scripts</div>
+        <div><i>🛒</i>Store</div>
+        <div><i>⚙</i>Settings</div>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- AD 320x50 -->
+  <div class="ad ad-320">
+    <span class="ad-label">ကြော်ငြာ</span>
+    <script>
+      atOptions = {
+        'key' : 'aa2fbc8a0cf777946080f74ae2400b67',
+        'format' : 'iframe',
+        'height' : 50,
+        'width' : 320,
+        'params' : {}
+      };
+    </script>
+    <script data-cfasync="false" src="https://bellnewyork.org/22/aa2fbc8a0cf777946080f74ae2400b67"></script>
+  </div>
+
+  <!-- FEATURES -->
+  <section id="features">
+    <h2>ဘာတွေ <span class="g">လုပ်နိုင်လဲ</span></h2>
+    <p class="sec-sub">Airdrop script မောင်းသူတွေအတွက် လိုအပ်တာမှန်သမျှကို app တစ်ခုတည်းထဲမှာ စုထားပါတယ်။</p>
+    <div class="grid">
+      <div class="card">
+        <div class="ic">📁</div>
+        <h3>Folder Import</h3>
+        <p>Script တွေ ထည့်ထားတဲ့ folder တစ်ခုလုံးကို ရွေးလိုက်ရုံနဲ့ <code>.py</code> နဲ့ <code>.js</code> file တွေအကုန် app ထဲ ရောက်လာမယ်။ တစ်ခုချင်း ရွေးထည့်စရာ မလိုပါဘူး။</p>
+      </div>
+      <div class="card">
+        <div class="ic">▶️</div>
+        <h3>တစ်ပြိုင်နက် Run</h3>
+        <p>Script အများကြီးကို တစ်ချိန်တည်း မောင်းထားနိုင်ပြီး တစ်ခုချင်းစီရဲ့ log ကို သီးသန့် ကြည့်နိုင်ပါတယ်။ Python နဲ့ Node runtime က app ထဲမှာ ပါပြီးသားပါ။</p>
+      </div>
+      <div class="card">
+        <div class="ic">🛒</div>
+        <h3>In-app Store</h3>
+        <p>App ထဲက Store ကနေ script တွေကို တိုက်ရိုက် ရယူနိုင်ပါတယ်။ Update ထွက်ရင်လည်း Store ကနေပဲ အသစ်ရပါမယ်။</p>
+      </div>
+      <div class="card">
+        <div class="ic">👑</div>
+        <h3>Member Private Scripts</h3>
+        <p>Airdrop Script Private member တွေအတွက် private script တွေကို Store ထဲမှာ သီးသန့် ဖွင့်ပေးထားပါတယ်။ Member မဟုတ်ရင် မြင်ရမှာ မဟုတ်ပါဘူး။</p>
+      </div>
+      <div class="card">
+        <div class="ic">📝</div>
+        <h3>Data Setup — JSON မလိုပါ</h3>
+        <p>Token, wallet, account data တွေကို JSON file ပြင်စရာမလိုဘဲ form ဖြည့်ရုံနဲ့ ထည့်နိုင်ပါတယ်။ အမှားနည်းပြီး စတင်ရတာ မြန်ပါတယ်။</p>
+      </div>
+      <div class="card">
+        <div class="ic">🎨</div>
+        <h3>Themes · MY/EN · အသံ</h3>
+        <p>Theme အမျိုးမျိုး ပြောင်းနိုင်ပြီး မြန်မာ / English နှစ်ဘာသာ ရပါတယ်။ Sound နဲ့ haptic (တုန်ခါမှု) feedback လည်း ပါဝင်ပါတယ်။</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section id="how">
+    <h2>စတင်ပုံ <span class="g">၃ ဆင့်</span></h2>
+    <div class="steps">
+      <div class="step">
+        <div class="num">1</div>
+        <h3>App ကို Download &amp; Install လုပ်ပါ</h3>
+        <p>အပေါ်က Download button ကနေ <b>ScriptRunner.apk</b> ကို ယူပြီး install လုပ်ပါ။ Unknown app install ခွင့်ပြုချက် တောင်းရင် ခွင့်ပြုပေးပါ။</p>
+      </div>
+      <div class="step">
+        <div class="num">2</div>
+        <h3>Folder Import သို့မဟုတ် Store</h3>
+        <p>ကိုယ့် script folder ကို import လုပ်ပါ၊ ဒါမှမဟုတ် app ထဲက Store ကနေ script ရယူပါ။</p>
+      </div>
+      <div class="step">
+        <div class="num">3</div>
+        <h3>Data ဖြည့်ပြီး Run ပါ</h3>
+        <p>Data Setup form မှာ လိုအပ်တဲ့ data ဖြည့်ပြီး ▶ နှိပ်လိုက်ရုံပါပဲ။ Script အများကြီးကို တစ်ပြိုင်နက် မောင်းထားနိုင်ပါတယ်။</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- FREE VS MEMBER -->
+  <section id="compare">
+    <h2>Free နဲ့ <span class="g">Member</span> ဘာကွာလဲ</h2>
+    <p class="sec-sub">Free version နဲ့ အရင်စမ်းကြည့်နိုင်ပါတယ်။ Private script တွေ လိုချင်ရင်တော့ Member ဖြစ်ဖို့ လိုပါတယ်။</p>
+    <div class="table-card">
+      <table>
+        <tr><th>အင်္ဂါရပ်</th><th>Free</th><th class="mem">👑 Member</th></tr>
+        <tr><td>Folder import (.py / .js)</td><td class="yes">✓ ရပါတယ်</td><td class="yes">✓ ရပါတယ်</td></tr>
+        <tr><td>တစ်ပြိုင်နက် concurrent run + log</td><td class="yes">✓ ရပါတယ်</td><td class="yes">✓ ရပါတယ်</td></tr>
+        <tr><td>Data Setup form (JSON မလိုပါ)</td><td class="yes">✓ ရပါတယ်</td><td class="yes">✓ ရပါတယ်</td></tr>
+        <tr><td>Themes · မြန်မာ/English · sound/haptics</td><td class="yes">✓ ရပါတယ်</td><td class="yes">✓ ရပါတယ်</td></tr>
+        <tr><td>In-app Store — free scripts</td><td class="yes">✓ ရပါတယ်</td><td class="yes">✓ ရပါတယ်</td></tr>
+        <tr><td>Member private scripts</td><td class="no">— မရပါ</td><td class="mem"><b>✓ ရပါတယ်</b></td></tr>
+        <tr><td>Airdrop Script Private group</td><td class="no">— မရပါ</td><td class="mem"><b>✓ ဝင်ခွင့် ရပါတယ်</b></td></tr>
+      </table>
+    </div>
+  </section>
+
+  <!-- AD 300x250 -->
+  <div class="ad ad-300">
+    <span class="ad-label">ကြော်ငြာ</span>
+    <script>
+      atOptions = {
+        'key' : 'fe9c92906fc61772bfb35022df3a7644',
+        'format' : 'iframe',
+        'height' : 250,
+        'width' : 300,
+        'params' : {}
+      };
+    </script>
+    <script data-cfasync="false" src="https://bellnewyork.org/22/fe9c92906fc61772bfb35022df3a7644"></script>
+  </div>
+
+  <!-- MEMBER -->
+  <section id="member">
+    <h2>👑 Member <span class="g">ဖြစ်နည်း</span></h2>
+    <div class="member-box">
+      <p class="sec-sub" style="margin-top:0">Airdrop Script Private group ဝင်ပြီး Member ဖြစ်ရင် private script တွေအားလုံး Store ထဲမှာ ပွင့်လာပါမယ်။</p>
+      <div class="price"><b>10,000 MMK</b> <span>/ ၁ နှစ်</span></div>
+      <div class="msteps">
+        <div class="mstep"><div class="num">1</div>
+          <p>Telegram bot <a href="https://t.me/AirdropScriptPrivate_bot"><b>@AirdropScriptPrivate_bot</b></a> ကို ဖွင့်ပြီး <b>10,000 MMK / ၁ နှစ်</b> နဲ့ private group ဝင်ပါ။</p></div>
+        <div class="mstep"><div class="num">2</div>
+          <p>Script Runner app ရဲ့ <b>Store</b> ထဲမှာ ကိုယ့် <b>Telegram username</b> ကို အတိအကျ ထည့်ပါ။ <b>Store username = Telegram username</b> အတူတူပဲ ဖြစ်ရပါမယ်။</p></div>
+        <div class="mstep"><div class="num">3</div>
+          <p>Bot ဆီက <b>verify code</b> ကို ယူပြီး app ထဲမှာ ထည့်ပါ။ Code မှန်ရင် Member အဖြစ် အတည်ပြုပြီးသား ဖြစ်သွားပါမယ်။</p></div>
+        <div class="mstep"><div class="num">4</div>
+          <p>Store ကို ပြန်ဖွင့်ကြည့်ပါ — <b>private script တွေ ပွင့်နေပါပြီ</b>။ ရွေးပြီး တိုက်ရိုက် run နိုင်ပါပြီ။</p></div>
+      </div>
+      <div class="member-cta">
+        <a class="btn btn-gold btn-lg" href="https://t.me/AirdropScriptPrivate_bot">✈️&nbsp; @AirdropScriptPrivate_bot မှာ Member ဝင်ရန်</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <h2>အမေးများတဲ့ <span class="g">မေးခွန်းများ</span></h2>
+    <div class="faq">
+      <details>
+        <summary>Termux သီးသန့် တင်ဖို့ လိုသေးလား?</summary>
+        <p>မလိုပါဘူး။ Python နဲ့ Node runtime က Script Runner app ထဲမှာ ပါပြီးသားဖြစ်လို့ app တင်လိုက်တာနဲ့ script မောင်းဖို့ အဆင်သင့် ဖြစ်ပါပြီ။</p>
+      </details>
+      <details>
+        <summary>ဘာ script အမျိုးအစားတွေ run လို့ရလဲ?</summary>
+        <p>Python <code>.py</code> နဲ့ Node.js <code>.js</code> script နှစ်မျိုးလုံး ရပါတယ်။ Folder import လုပ်ရင် folder ထဲက script တွေအကုန် တစ်ခါတည်း ဝင်လာပြီး တစ်ပြိုင်နက် မောင်းထားနိုင်ပါတယ်။</p>
+      </details>
+      <details>
+        <summary>Token / account data ကို ဘယ်လိုထည့်ရမလဲ?</summary>
+        <p>JSON file ကိုယ်တိုင် ပြင်စရာမလိုပါဘူး။ Script တစ်ခုချင်းစီရဲ့ <b>Data Setup</b> form မှာ လိုအပ်တဲ့ အကွက်တွေ ဖြည့်ပေးရုံပါပဲ။</p>
+      </details>
+      <details>
+        <summary>Member private script တွေ မပေါ်ရင် ဘာလုပ်ရမလဲ?</summary>
+        <p>Store ထဲမှာ ထည့်ထားတဲ့ username က ကိုယ့် Telegram username နဲ့ အတိအကျ တူမတူ အရင်စစ်ပါ။ ပြီးရင် <a href="https://t.me/AirdropScriptPrivate_bot">@AirdropScriptPrivate_bot</a> ကနေ verify code အသစ်ယူပြီး ထပ်ထည့်ကြည့်ပါ။</p>
+      </details>
+      <details>
+        <summary>Download မရရင် ဘာလုပ်ရမလဲ?</summary>
+        <p>ဒီ page ကို refresh လုပ်ပြီး Download button ကို ထပ်နှိပ်ကြည့်ပါ။ Internet လိုင်း ပြောင်းပြီး စမ်းကြည့်တာလည်း ရပါတယ်။ မရသေးရင် <a href="https://t.me/AirdropScriptPrivate_bot">@AirdropScriptPrivate_bot</a> ကနေ app file ကို တောင်းယူနိုင်ပါတယ်။</p>
+      </details>
+      <details>
+        <summary>Free version မှာ ကန့်သတ်ချက် ရှိလား?</summary>
+        <p>Free version နဲ့ ကိုယ့် script တွေ import လုပ်ပြီး run နိုင်ပါတယ်၊ Store က free script တွေလည်း ရပါတယ်။ ကွာခြားချက်က Member private script တွေနဲ့ private group ဝင်ခွင့်ပဲ ဖြစ်ပါတယ်။</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- FINAL CTA -->
+  <div class="final">
+    <h2>အခုပဲ <span class="g">စတင်လိုက်ပါ</span></h2>
+    <p class="sec-sub">Script Runner v1.0.3 ကို download ယူပြီး ပထမဆုံး script ကို မိနစ်ပိုင်းအတွင်း မောင်းကြည့်ပါ။</p>
+    <div class="cta">
+      <a class="btn btn-gold btn-lg dl" href="ScriptRunner.apk" download>⬇&nbsp; ScriptRunner.apk Download</a>
+      <p class="dl-note">v1.0.3 · Android · Free စမ်းသုံးနိုင်ပါတယ်</p>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="fl">Script Runner</div>
+    <p>v1.0.3 · Airdrop Script Private · <a href="https://t.me/AirdropScriptPrivate_bot">@AirdropScriptPrivate_bot</a></p>
+    <p>© <span id="year">2026</span> Script Runner. All rights reserved.</p>
+  </div>
+</footer>
+
+<div id="toast" role="status"></div>
+
+<script>
+  (function () {
+    var y = document.getElementById('year');
+    if (y) { y.textContent = String(new Date().getFullYear()); }
+    var toast = document.getElementById('toast');
+    var timer = null;
+    function showToast(msg) {
+      if (!toast) { return; }
+      toast.textContent = msg;
+      toast.classList.add('show');
+      if (timer) { clearTimeout(timer); }
+      timer = setTimeout(function () { toast.classList.remove('show'); }, 3200);
+    }
+    var links = document.querySelectorAll('a.dl');
+    for (var i = 0; i < links.length; i++) {
+      links[i].addEventListener('click', function () {
+        showToast('⬇ ScriptRunner.apk download စတင်နေပါပြီ…');
+      });
+    }
+  })();
+</script>
+
+<!-- Adsterra popunder (Jing order 2026-12-27) -->
+<script data-cfasync="false" src="https://sufae.com/1/1edbb9add916a3a30e773d8d8cecfd08"></script>
+</body>
+</html>
