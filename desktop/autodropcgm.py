@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AutoDropCgm Desktop v1.0 — Windows / Linux / VPS (GUI + CLI).
+"""AutoDropCgm Desktop v1.1 — Windows / Linux / VPS (GUI + CLI).
 
 Member gate, encrypted store packages and remote config are the same
 server system as the Android app (scriptstore worker). Desktop counts
@@ -10,7 +10,7 @@ import subprocess, sys, threading, time, urllib.parse, urllib.request
 import uuid, webbrowser, zipfile
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 API = os.environ.get("AUTODROPCGM_API",
                      "https://scriptstore.airdrop-scout.workers.dev")
 BOT = "AirdropScriptPrivate_bot"
@@ -54,8 +54,22 @@ def load_cfg():
         except Exception: cfg = {}
     cfg.setdefault("deviceId", "desktop-" + uuid.uuid4().hex)
     cfg.setdefault("username", ""); cfg.setdefault("lang", "my")
+    cfg["username"] = norm_username(cfg.get("username", ""))
+    cfg.setdefault("verified", False); cfg.setdefault("memberStatus", "free")
+    cfg.setdefault("memberExpiry", None); cfg.setdefault("lastCheckAt", 0)
     cfg.setdefault("maxConcurrent", 12); cfg.setdefault("autoRestart", True)
     save_cfg(cfg); return cfg
+
+def norm_username(v):
+    return str(v or "").strip().lstrip("@").lower()
+
+def cached_member(cfg):
+    # Verified bound device persists across restart/update (Jing
+    # 2026-12-27): cache is trusted for instant entry; server refresh
+    # runs in background. Re-confirm only on username change, device
+    # reset, or expiry (server check then reports unverified/expired).
+    return bool(cfg.get("username") and cfg.get("verified")
+                and cfg.get("memberStatus") == "member")
 
 def save_cfg(cfg):
     HOME.mkdir(parents=True, exist_ok=True)
@@ -68,7 +82,7 @@ def api(path, method="GET", body=None, raw=False):
                  "User-Agent": f"AutoDropCgmDesktop/{VERSION}"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=10) as r:
                 data = r.read()
                 return (data, dict(r.headers)) if raw else json.loads(data or b"{}")
         except urllib.error.HTTPError as e:
@@ -83,8 +97,13 @@ def api(path, method="GET", body=None, raw=False):
 
 def check_member(cfg):
     if not cfg.get("username"): return {"status": "free", "verified": False}
-    return api("/api/check", "POST", {"username": cfg["username"],
+    st = api("/api/check", "POST", {"username": cfg["username"],
         "deviceId": cfg["deviceId"], "appVersion": "desktop-" + VERSION})
+    cfg["memberStatus"] = st.get("status", "free")
+    cfg["verified"] = bool(st.get("verified") or st.get("active"))
+    cfg["memberExpiry"] = st.get("expiry")
+    cfg["lastCheckAt"] = int(time.time()); save_cfg(cfg)
+    return st
 
 def get_config():
     try: return api("/api/config")
@@ -202,13 +221,17 @@ def cli(argv):
           "  username <name>       set Telegram username\n"
           "  verify                get SR code, send it to @%s\n"
           "  store                 list store scripts\n"
-          "  download <id>         download store script (member)\n"
+          "  download <id>         download store script (free or member)\n"
           "  list                  installed scripts\n"
           "  run <id|path>         run script in foreground\n"
           "  join                  payment info / join bot" % BOT); return 0
     cmd = argv[0]
     if cmd == "username" and len(argv) > 1:
-        cfg["username"] = argv[1].lstrip("@").lower(); save_cfg(cfg)
+        name = norm_username(argv[1])
+        if name != cfg.get("username"):
+            cfg.update(username=name, verified=False, memberStatus="free",
+                       memberExpiry=None)
+        save_cfg(cfg)
         print(check_member(cfg))
     elif cmd == "check": print(check_member(cfg))
     elif cmd == "verify":
@@ -224,8 +247,8 @@ def cli(argv):
         print("Timeout — code ကို bot ဆီ ပို့ပြီးမှ ထပ်ကြိုးစားပါ"); return 1
     elif cmd == "store":
         for e in catalog(cfg):
-            print(("🔒 " if e.get("locked") else "✅ "), e["id"],
-                  e.get("name"), e.get("version"))
+            tag = "🆓 FREE" if e.get("free") else ("🔒" if e.get("locked") else "⭐")
+            print(tag, e["id"], e.get("name"), e.get("version"))
     elif cmd == "download" and len(argv) > 1:
         print("Downloaded:", download(cfg, argv[1]))
     elif cmd == "list":
@@ -398,7 +421,8 @@ def gui():
             messagebox.showerror("AutoDropCgm", str(e)); return
         store_list.delete(0, "end")
         for e in entries:
-            store_list.insert("end", ("🔒 " if e.get("locked") else "✅ ") +
+            tag = "🆓 " if e.get("free") else ("🔒 " if e.get("locked") else "⭐ ")
+            store_list.insert("end", tag +
                               f"{e.get('name')}  v{e.get('version')}")
     def store_select(_=None):
         i = store_list.curselection()
@@ -469,7 +493,10 @@ def gui():
 
     def refresh_status():
         try: st = check_member(cfg)
-        except Exception: st = {"status": "free"}
+        except Exception:
+            st = {"status": cfg.get("memberStatus", "free"),
+                  "verified": cfg.get("verified", False),
+                  "expiry": cfg.get("memberExpiry")}
         if st.get("status") == "member" and st.get("verified"):
             status_var.set(f"@{cfg['username']} • ⭐ {t['member']} "
                            f"({st.get('expiry') or ''})")
@@ -507,6 +534,7 @@ def gui():
                 q = urllib.parse.urlencode({"username": cfg["username"],
                                             "deviceId": cfg["deviceId"]})
                 if api("/api/verify/status?" + q).get("verified"):
+                    cfg.update(verified=True, memberStatus="member"); save_cfg(cfg)
                     win.destroy(); refresh_status()
                     messagebox.showinfo("AutoDropCgm", "✅ Member active")
                     return
@@ -516,6 +544,12 @@ def gui():
 
     def onboarding():
         if cfg.get("username"):
+            if cached_member(cfg):
+                # Instant entry, no re-confirm; refresh in background.
+                status_var.set(f"@{cfg['username']} • ⭐ {t['member']} ✔")
+                threading.Thread(target=lambda: root.after(0, refresh_status),
+                                 daemon=True).start()
+                return
             st = refresh_status()
             if st.get("status") == "member" and not st.get("verified"):
                 verify_dialog()
@@ -527,9 +561,11 @@ def gui():
         e = tk.Entry(win, bg=CARD, fg=TXT, font=("Sans", 14), justify="center")
         e.pack(padx=30, pady=12, fill="x"); e.focus()
         def cont():
-            name = e.get().strip().lstrip("@").lower()
+            name = norm_username(e.get())
             if not re.fullmatch(r"[a-z0-9_]{3,32}", name):
                 messagebox.showwarning("AutoDropCgm", "username မမှန်ပါ"); return
+            if name != cfg.get("username"):
+                cfg.update(verified=False, memberStatus="free", memberExpiry=None)
             cfg["username"] = name; save_cfg(cfg); win.destroy()
             st = refresh_status()
             if st.get("status") == "member" and not st.get("verified"):
